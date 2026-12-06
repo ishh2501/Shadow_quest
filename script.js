@@ -9,6 +9,11 @@
   const cardTitle = document.getElementById("card-title");
   const cardCopy = document.getElementById("card-copy");
   const startButton = document.getElementById("start-button");
+  const joystick = document.getElementById("joystick");
+  const joystickKnob = document.getElementById("joystick-knob");
+  const attackButton = document.getElementById("attack-button");
+  const dodgeButton = document.getElementById("dodge-button");
+  const touchControls = document.getElementById("touch-controls");
   const width = canvas.width;
   const height = canvas.height;
   const targetKills = 15;
@@ -25,6 +30,8 @@
   let score = 0;
   let shake = 0;
   let pointer = { x: width / 2 + 100, y: height / 2 };
+  let touchMove = { x: 0, y: 0 };
+  let joystickPointerId = null;
   let audioContext;
 
   const player = {
@@ -90,6 +97,7 @@
     player.invulnerable = 0;
     player.dodgeTimer = 0;
     player.dodgeCooldown = 0;
+    resetJoystick();
     overlay.hidden = true;
     keys.clear();
     sound(440, 0.12, "sine", 0.04);
@@ -99,6 +107,7 @@
 
   function finishGame(won) {
     state = won ? "won" : "lost";
+    resetJoystick();
     overlay.hidden = false;
     cardTitle.textContent = won ? "The forest is free" : "Lost to the shadows";
     cardCopy.textContent = won
@@ -134,6 +143,50 @@
       }
     }
     if (hit) sound(110, 0.12, "sawtooth", 0.025);
+  }
+
+  function attackTowardsNearestEnemy() {
+    let nearestEnemy = null;
+    let nearestDistance = Infinity;
+    for (const enemy of enemies) {
+      const distance = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestEnemy = enemy;
+      }
+    }
+    if (nearestEnemy) {
+      player.facing = Math.atan2(nearestEnemy.y - player.y, nearestEnemy.x - player.x);
+    }
+    attack();
+  }
+
+  function resetJoystick() {
+    joystickPointerId = null;
+    touchMove.x = 0;
+    touchMove.y = 0;
+    joystickKnob.style.setProperty("--joy-x", "0px");
+    joystickKnob.style.setProperty("--joy-y", "0px");
+  }
+
+  function updateJoystick(event) {
+    const bounds = joystick.getBoundingClientRect();
+    const radius = Math.min(bounds.width, bounds.height) * 0.36;
+    const dx = event.clientX - (bounds.left + bounds.width / 2);
+    const dy = event.clientY - (bounds.top + bounds.height / 2);
+    const distance = Math.hypot(dx, dy);
+    const scale = distance > radius ? radius / distance : 1;
+    const offsetX = dx * scale;
+    const offsetY = dy * scale;
+    const strength = Math.min(1, Math.hypot(offsetX, offsetY) / radius);
+    const deadZone = 0.12;
+    const output = strength > deadZone ? (strength - deadZone) / (1 - deadZone) : 0;
+    const directionLength = Math.hypot(offsetX, offsetY) || 1;
+
+    touchMove.x = offsetX / directionLength * output;
+    touchMove.y = offsetY / directionLength * output;
+    joystickKnob.style.setProperty("--joy-x", `${offsetX}px`);
+    joystickKnob.style.setProperty("--joy-y", `${offsetY}px`);
   }
 
   function defeatEnemy(index) {
@@ -189,8 +242,8 @@
     player.dodgeCooldown = Math.max(0, player.dodgeCooldown - dt);
     shake = Math.max(0, shake - dt * 20);
 
-    let mx = 0;
-    let my = 0;
+    let mx = touchMove.x;
+    let my = touchMove.y;
     if (keys.has("w") || keys.has("arrowup")) my -= 1;
     if (keys.has("s") || keys.has("arrowdown")) my += 1;
     if (keys.has("a") || keys.has("arrowleft")) mx -= 1;
@@ -494,6 +547,37 @@
   }
 
   form.addEventListener("submit", startGame);
+  joystick.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || state !== "playing") return;
+    event.preventDefault();
+    joystickPointerId = event.pointerId;
+    joystick.setPointerCapture(event.pointerId);
+    updateJoystick(event);
+  });
+  joystick.addEventListener("pointermove", (event) => {
+    if (event.pointerId === joystickPointerId) {
+      event.preventDefault();
+      updateJoystick(event);
+    }
+  });
+  joystick.addEventListener("pointerup", (event) => {
+    if (event.pointerId === joystickPointerId) resetJoystick();
+  });
+  joystick.addEventListener("pointercancel", (event) => {
+    if (event.pointerId === joystickPointerId) resetJoystick();
+  });
+  joystick.addEventListener("lostpointercapture", (event) => {
+    if (event.pointerId === joystickPointerId) resetJoystick();
+  });
+  attackButton.addEventListener("click", (event) => {
+    event.preventDefault();
+    attackTowardsNearestEnemy();
+  });
+  dodgeButton.addEventListener("click", (event) => {
+    event.preventDefault();
+    dodge();
+  });
+  touchControls.addEventListener("touchmove", (event) => event.preventDefault(), { passive: false });
   window.addEventListener("keydown", (event) => {
     const key = event.key.toLowerCase();
     if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) event.preventDefault();
