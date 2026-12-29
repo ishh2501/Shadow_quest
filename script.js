@@ -13,7 +13,6 @@
   const joystickKnob = document.getElementById("joystick-knob");
   const attackButton = document.getElementById("attack-button");
   const dodgeButton = document.getElementById("dodge-button");
-  const touchControls = document.getElementById("touch-controls");
   const width = canvas.width;
   const height = canvas.height;
   const targetKills = 15;
@@ -30,9 +29,9 @@
   let score = 0;
   let shake = 0;
   let pointer = { x: width / 2 + 100, y: height / 2 };
+  let audioContext;
   let touchMove = { x: 0, y: 0 };
   let joystickPointerId = null;
-  let audioContext;
 
   const player = {
     x: width / 2,
@@ -97,9 +96,10 @@
     player.invulnerable = 0;
     player.dodgeTimer = 0;
     player.dodgeCooldown = 0;
-    resetJoystick();
     overlay.hidden = true;
     keys.clear();
+    touchMove.x = 0; touchMove.y = 0;
+    resetJoystick();
     sound(440, 0.12, "sine", 0.04);
     lastTime = performance.now();
     requestAnimationFrame(loop);
@@ -107,7 +107,6 @@
 
   function finishGame(won) {
     state = won ? "won" : "lost";
-    resetJoystick();
     overlay.hidden = false;
     cardTitle.textContent = won ? "The forest is free" : "Lost to the shadows";
     cardCopy.textContent = won
@@ -143,50 +142,6 @@
       }
     }
     if (hit) sound(110, 0.12, "sawtooth", 0.025);
-  }
-
-  function attackTowardsNearestEnemy() {
-    let nearestEnemy = null;
-    let nearestDistance = Infinity;
-    for (const enemy of enemies) {
-      const distance = Math.hypot(enemy.x - player.x, enemy.y - player.y);
-      if (distance < nearestDistance) {
-        nearestDistance = distance;
-        nearestEnemy = enemy;
-      }
-    }
-    if (nearestEnemy) {
-      player.facing = Math.atan2(nearestEnemy.y - player.y, nearestEnemy.x - player.x);
-    }
-    attack();
-  }
-
-  function resetJoystick() {
-    joystickPointerId = null;
-    touchMove.x = 0;
-    touchMove.y = 0;
-    joystickKnob.style.setProperty("--joy-x", "0px");
-    joystickKnob.style.setProperty("--joy-y", "0px");
-  }
-
-  function updateJoystick(event) {
-    const bounds = joystick.getBoundingClientRect();
-    const radius = Math.min(bounds.width, bounds.height) * 0.36;
-    const dx = event.clientX - (bounds.left + bounds.width / 2);
-    const dy = event.clientY - (bounds.top + bounds.height / 2);
-    const distance = Math.hypot(dx, dy);
-    const scale = distance > radius ? radius / distance : 1;
-    const offsetX = dx * scale;
-    const offsetY = dy * scale;
-    const strength = Math.min(1, Math.hypot(offsetX, offsetY) / radius);
-    const deadZone = 0.12;
-    const output = strength > deadZone ? (strength - deadZone) / (1 - deadZone) : 0;
-    const directionLength = Math.hypot(offsetX, offsetY) || 1;
-
-    touchMove.x = offsetX / directionLength * output;
-    touchMove.y = offsetY / directionLength * output;
-    joystickKnob.style.setProperty("--joy-x", `${offsetX}px`);
-    joystickKnob.style.setProperty("--joy-y", `${offsetY}px`);
   }
 
   function defeatEnemy(index) {
@@ -242,12 +197,14 @@
     player.dodgeCooldown = Math.max(0, player.dodgeCooldown - dt);
     shake = Math.max(0, shake - dt * 20);
 
-    let mx = touchMove.x;
-    let my = touchMove.y;
+    let mx = 0;
+    let my = 0;
     if (keys.has("w") || keys.has("arrowup")) my -= 1;
     if (keys.has("s") || keys.has("arrowdown")) my += 1;
     if (keys.has("a") || keys.has("arrowleft")) mx -= 1;
     if (keys.has("d") || keys.has("arrowright")) mx += 1;
+    mx += touchMove.x;
+    my += touchMove.y;
     const moveLength = Math.hypot(mx, my) || 1;
     mx /= moveLength;
     my /= moveLength;
@@ -547,37 +504,6 @@
   }
 
   form.addEventListener("submit", startGame);
-  joystick.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || state !== "playing") return;
-    event.preventDefault();
-    joystickPointerId = event.pointerId;
-    joystick.setPointerCapture(event.pointerId);
-    updateJoystick(event);
-  });
-  joystick.addEventListener("pointermove", (event) => {
-    if (event.pointerId === joystickPointerId) {
-      event.preventDefault();
-      updateJoystick(event);
-    }
-  });
-  joystick.addEventListener("pointerup", (event) => {
-    if (event.pointerId === joystickPointerId) resetJoystick();
-  });
-  joystick.addEventListener("pointercancel", (event) => {
-    if (event.pointerId === joystickPointerId) resetJoystick();
-  });
-  joystick.addEventListener("lostpointercapture", (event) => {
-    if (event.pointerId === joystickPointerId) resetJoystick();
-  });
-  attackButton.addEventListener("click", (event) => {
-    event.preventDefault();
-    attackTowardsNearestEnemy();
-  });
-  dodgeButton.addEventListener("click", (event) => {
-    event.preventDefault();
-    dodge();
-  });
-  touchControls.addEventListener("touchmove", (event) => event.preventDefault(), { passive: false });
   window.addEventListener("keydown", (event) => {
     const key = event.key.toLowerCase();
     if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) event.preventDefault();
@@ -591,10 +517,72 @@
     pointer = canvasPoint(event);
   });
   canvas.addEventListener("pointerdown", (event) => {
-    pointer = canvasPoint(event);
-    if (event.button === 0) attack();
+    if (event.pointerType === "mouse") {
+      pointer = canvasPoint(event);
+      player.facing = Math.atan2(pointer.y - player.y, pointer.x - player.x);
+      if (event.button === 0) attack();
+    }
   });
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+
+  function resetJoystick() {
+    touchMove.x = 0;
+    touchMove.y = 0;
+    if (joystickKnob) joystickKnob.style.transform = "translate(-50%, -50%)";
+    joystickPointerId = null;
+  }
+
+  function moveJoystick(event) {
+    if (event.pointerId !== joystickPointerId) return;
+    const rect = joystick.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const max = rect.width * 0.34;
+    let dx = event.clientX - centerX;
+    let dy = event.clientY - centerY;
+    const distance = Math.hypot(dx, dy);
+    if (distance > max) { dx = dx / distance * max; dy = dy / distance * max; }
+    touchMove.x = dx / max;
+    touchMove.y = dy / max;
+    joystickKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  }
+
+  if (joystick) {
+    joystick.addEventListener("pointerdown", (event) => {
+      if (state !== "playing") return;
+      event.preventDefault();
+      joystickPointerId = event.pointerId;
+      joystick.setPointerCapture(event.pointerId);
+      moveJoystick(event);
+    });
+    joystick.addEventListener("pointermove", moveJoystick);
+    joystick.addEventListener("pointerup", resetJoystick);
+    joystick.addEventListener("pointercancel", resetJoystick);
+    joystick.addEventListener("lostpointercapture", resetJoystick);
+  }
+
+  if (attackButton) attackButton.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    if (state !== "playing") return;
+    if (enemies.length) {
+      let nearest = enemies[0];
+      let best = Infinity;
+      for (const enemy of enemies) {
+        const distance = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+        if (distance < best) { best = distance; nearest = enemy; }
+      }
+      player.facing = Math.atan2(nearest.y - player.y, nearest.x - player.x);
+    } else if (Math.hypot(touchMove.x, touchMove.y) > 0.15) {
+      player.facing = Math.atan2(touchMove.y, touchMove.x);
+    }
+    attack();
+  });
+  if (dodgeButton) dodgeButton.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    dodge();
+  });
+  window.addEventListener("pointerup", () => { if (joystickPointerId !== null) resetJoystick(); });
+  window.addEventListener("blur", resetJoystick);
 
   drawBackground();
   drawPlayer();
